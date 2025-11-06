@@ -5,6 +5,13 @@ using Microsoft.Extensions.Options;
 
 namespace LfsProxy.Services;
 
+public enum UnlockResult
+{
+    Success,
+    NotOwner,
+    NotFound
+}
+
 public class JsonLockService
 {
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> FileSemaphores = new();
@@ -29,7 +36,8 @@ public class JsonLockService
         return FileSemaphores.GetOrAdd(filePath, _ => new SemaphoreSlim(1, 1));
     }
 
-    public async Task<List<FileLock>> GetLocksByRepositoryAsync(string repositoryPath)
+
+    public async Task<List<FileLock>> GetAllLocksByRepositoryAsync(string repositoryPath)
     {
         var lockFilePath = GetLockFilePath(repositoryPath);
         var semaphore = GetSemaphoreForFile(lockFilePath);
@@ -45,6 +53,37 @@ public class JsonLockService
         }
     }
 
+    /// <summary>
+    ///     异步获取指定仓库的分页锁列表。
+    /// </summary>
+    /// <param name="repositoryPath">仓库路径。</param>
+    /// <param name="cursor">分页光标，通常是下一页的起始索引。</param>
+    /// <param name="limit">每页的项目数量。</param>
+    /// <returns>包含当前页锁列表和下一页光标的元组。</returns>
+    public async Task<(List<FileLock> Locks, string? NextCursor)> GetPaginatedLocksAsync(string repositoryPath,
+        string? cursor, int limit)
+    {
+        var allLocks = await GetAllLocksByRepositoryAsync(repositoryPath);
+
+        int.TryParse(cursor, out var startIndex);
+        if (startIndex < 0) startIndex = 0;
+
+        var page = allLocks.Skip(startIndex).Take(limit).ToList();
+
+        string? nextCursor = null;
+        if (startIndex + page.Count < allLocks.Count) nextCursor = (startIndex + page.Count).ToString();
+
+        return (page, nextCursor);
+    }
+
+    /// <summary>
+    ///     异步为指定文件创建锁。
+    /// </summary>
+    /// <param name="repositoryPath">仓库路径。</param>
+    /// <param name="path">要锁定的文件路径。</param>
+    /// <param name="ownerId">所有者的唯一ID。</param>
+    /// <param name="ownerName">所有者的名称。</param>
+    /// <returns>一个元组，包含新创建的锁（如果成功）或已存在的锁（如果文件已被锁定）。</returns>
     public async Task<(FileLock? newLock, FileLock? existingLock)> CreateLockAsync(string repositoryPath, string path,
         string ownerId, string ownerName)
     {
@@ -61,9 +100,8 @@ public class JsonLockService
 
             var newLock = new FileLock
             {
-                Id = Guid.NewGuid().ToString(),
                 Path = path,
-                LockedAt = DateTime.UtcNow,
+                Repository = repositoryPath,
                 OwnerId = ownerId,
                 OwnerName = ownerName
             };
@@ -79,8 +117,8 @@ public class JsonLockService
         }
     }
 
-    public async Task<(FileLock? unlockedLock, bool isOwner)> UnlockAsync(string repositoryPath, string lockId,
-        string ownerId)
+    public async Task<(FileLock? lockObject, UnlockResult result)> UnlockAsync(string repositoryPath, string lockId,
+        string ownerId, bool force)
     {
         var lockFilePath = GetLockFilePath(repositoryPath);
         var semaphore = GetSemaphoreForFile(lockFilePath);
@@ -91,14 +129,14 @@ public class JsonLockService
             var locks = await ReadLocksFromFileAsync(lockFilePath);
             var lockToUnlock = locks.FirstOrDefault(l => l.Id == lockId);
 
-            if (lockToUnlock == null) return (null, false);
+            if (lockToUnlock == null) return (null, UnlockResult.NotFound);
 
-            if (lockToUnlock.OwnerId != ownerId) return (lockToUnlock, false);
+            if (!force && lockToUnlock.OwnerId != ownerId) return (lockToUnlock, UnlockResult.NotOwner);
 
             locks.Remove(lockToUnlock);
             await WriteLocksToFileAsync(lockFilePath, locks);
 
-            return (lockToUnlock, true);
+            return (lockToUnlock, UnlockResult.Success);
         }
         finally
         {
@@ -113,7 +151,7 @@ public class JsonLockService
         try
         {
             var json = await File.ReadAllTextAsync(filePath);
-            return JsonSerializer.Deserialize<List<FileLock>>(json) ?? new List<FileLock>();
+            return JsonSerializer.Deserialize<List<FileLock>>(json) ?? [];
         }
         catch (Exception ex)
         {

@@ -72,12 +72,27 @@ public class CreateLockRequest
     [JsonPropertyName("path")] public string Path { get; set; } = string.Empty;
 }
 
+// 新增：用于强制解锁的请求体模型
+public class UnlockRequest
+{
+    [JsonPropertyName("force")] public bool Force { get; set; }
+}
+
 public class LockResponse
 {
     [JsonPropertyName("id")] public string Id { get; set; } = string.Empty;
     [JsonPropertyName("path")] public string Path { get; set; } = string.Empty;
     [JsonPropertyName("locked_at")] public DateTime LockedAt { get; set; }
     [JsonPropertyName("owner")] public LockOwner Owner { get; set; } = new();
+}
+
+public class ListLocksResponse
+{
+    [JsonPropertyName("locks")] public List<LockResponse> Locks { get; set; } = [];
+
+    [JsonPropertyName("next_cursor")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NextCursor { get; set; }
 }
 
 public class LockOwner

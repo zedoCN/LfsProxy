@@ -29,13 +29,28 @@ public class LfsLocksController : ControllerBase
     }
 
     [HttpGet("")]
+    [Produces("application/vnd.git-lfs+json")]
     public async Task<IActionResult> ListLocks([FromRoute] string user, [FromRoute] string repo,
-        [FromQuery] string? path, [FromQuery] string? id)
+        [FromQuery] string? path, [FromQuery] string? id, [FromQuery] string? cursor, [FromQuery] int limit = 100)
     {
         var repositoryPath = $"{user}/{repo}";
-        _logger.LogInformation("为仓库 '{RepoPath}' 列出锁, Path: '{Path}', ID: '{Id}'", repositoryPath, path, id);
 
-        var allLocks = await _lockService.GetLocksByRepositoryAsync(repositoryPath);
+        if (!string.IsNullOrEmpty(cursor) || Request.Query.ContainsKey("cursor"))
+        {
+            _logger.LogInformation("为仓库 '{RepoPath}' 列出分页锁, Cursor: '{Cursor}', Limit: {Limit}", repositoryPath, cursor,
+                limit);
+            var (locks, nextCursor) = await _lockService.GetPaginatedLocksAsync(repositoryPath, cursor, limit);
+
+            var response = new ListLocksResponse
+            {
+                Locks = locks.Select(MapToLockResponse).ToList(),
+                NextCursor = nextCursor
+            };
+            return Ok(response);
+        }
+
+        _logger.LogInformation("为仓库 '{RepoPath}' 列出过滤锁, Path: '{Path}', ID: '{Id}'", repositoryPath, path, id);
+        var allLocks = await _lockService.GetAllLocksByRepositoryAsync(repositoryPath);
 
         if (!string.IsNullOrEmpty(path)) allLocks = allLocks.Where(l => l.Path == path).ToList();
         if (!string.IsNullOrEmpty(id)) allLocks = allLocks.Where(l => l.Id == id).ToList();
@@ -43,7 +58,9 @@ public class LfsLocksController : ControllerBase
         return Ok(new { locks = allLocks.Select(MapToLockResponse).ToList() });
     }
 
+
     [HttpPost("")]
+    [Produces("application/vnd.git-lfs+json")]
     public async Task<IActionResult> CreateLock([FromRoute] string user, [FromRoute] string repo,
         [FromBody] CreateLockRequest request)
     {
@@ -65,14 +82,16 @@ public class LfsLocksController : ControllerBase
         return StatusCode(201, new { @lock = MapToLockResponse(newLock) });
     }
 
+
     [HttpPost("verify")]
+    [Produces("application/vnd.git-lfs+json")]
     public async Task<IActionResult> VerifyLocks([FromRoute] string user, [FromRoute] string repo)
     {
         var repositoryPath = $"{user}/{repo}";
         var (userId, _) = GetCurrentUser();
         _logger.LogInformation("验证仓库 '{RepoPath}' 的所有锁", repositoryPath);
 
-        var allLocks = await _lockService.GetLocksByRepositoryAsync(repositoryPath);
+        var allLocks = await _lockService.GetAllLocksByRepositoryAsync(repositoryPath);
 
         var response = new VerifyLocksResponse
         {
@@ -83,26 +102,28 @@ public class LfsLocksController : ControllerBase
         return Ok(response);
     }
 
+
     [HttpPost("{id}/unlock")]
-    public async Task<IActionResult> Unlock([FromRoute] string user, [FromRoute] string repo, [FromRoute] string id)
+    [Produces("application/vnd.git-lfs+json")]
+    public async Task<IActionResult> Unlock([FromRoute] string user, [FromRoute] string repo, [FromRoute] string id,
+        [FromBody] UnlockRequest? request)
     {
         var repositoryPath = $"{user}/{repo}";
         var (userId, userName) = GetCurrentUser();
-        _logger.LogInformation("用户 '{UserName}' 尝试为仓库 '{RepoPath}' 解锁ID为 '{LockId}' 的文件", userName, repositoryPath, id);
+        var force = request?.Force ?? false;
 
-        var (unlockedLock, isOwner) = await _lockService.UnlockAsync(repositoryPath, id, userId);
+        _logger.LogInformation("用户 '{UserName}' 尝试为仓库 '{RepoPath}' 解锁ID为 '{LockId}' 的文件 (强制: {Force})", userName,
+            repositoryPath, id, force);
 
-        if (unlockedLock == null) return NotFound(new { message = "lock not found" });
+        var (unlockedLock, result) = await _lockService.UnlockAsync(repositoryPath, id, userId, force);
 
-        if (!isOwner)
+        return result switch
         {
-            _logger.LogWarning("用户 '{UserName}' 尝试解锁不属于自己的锁 (ID: {LockId}, Owner: {OwnerName})", userName, id,
-                unlockedLock.OwnerName);
-            return Forbid();
-        }
-
-        _logger.LogInformation("成功解锁文件 '{Path}' (ID: {LockId})", unlockedLock.Path, id);
-        return Ok(new { @lock = MapToLockResponse(unlockedLock) });
+            UnlockResult.Success => Ok(new { @lock = MapToLockResponse(unlockedLock!) }),
+            UnlockResult.NotFound => NotFound(new { message = "lock not found" }),
+            UnlockResult.NotOwner => Forbid(),
+            _ => StatusCode(500, "Internal server error during unlock operation.")
+        };
     }
 
     private LockResponse MapToLockResponse(FileLock l)
