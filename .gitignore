@@ -1,8 +1,9 @@
-bin/
-obj/
-/packages/
-riderModule.iml
-/_ReSharper.Caches/
-
-*.sln.DotSettings.user
+/lfsproxy
+/lfsproxy.exe
+/bin/
+/locks/
+/appsettings.json
+/appsettings.*.json
+!/appsettings.example.json
 .idea/
+.DS_Store
