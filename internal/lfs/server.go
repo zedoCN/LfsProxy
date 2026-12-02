@@ -1,4 +1,4 @@
-package main
+package lfs
 
 import (
 	"context"
@@ -12,12 +12,21 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+
+	"github.com/zedoCN/LfsProxy/internal/config"
+	"github.com/zedoCN/LfsProxy/internal/s3store"
 )
 
 type server struct {
-	config  config
-	storage *storage
+	config  config.Config
+	storage *s3store.Store
 	locks   lockStore
+}
+
+// NewHandler serves LFS requests using the configured object and lock stores.
+func NewHandler(c config.Config, store *s3store.Store) http.Handler {
+	app := server{config: c, storage: store, locks: lockStore{dir: c.StoragePath}}
+	return app.routes()
 }
 
 func reply(w http.ResponseWriter, status int, body any) {
@@ -46,7 +55,7 @@ func readBody(w http.ResponseWriter, r *http.Request, v any, optional bool) bool
 
 func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
-	type endpoint func(http.ResponseWriter, *http.Request, string, user)
+	type endpoint func(http.ResponseWriter, *http.Request, string, config.User)
 	handle := func(pattern string, fn endpoint) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			owner, repo := r.PathValue("user"), r.PathValue("repo")
@@ -56,7 +65,7 @@ func (s *server) routes() http.Handler {
 					return
 				}
 			}
-			u := r.Context().Value(principalKey{}).(user)
+			u := r.Context().Value(principalKey{}).(config.User)
 			fn(w, r, owner+"/"+repo, u)
 		})
 	}

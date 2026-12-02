@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"bytes"
@@ -16,17 +16,17 @@ import (
 	"github.com/tidwall/jsonc"
 )
 
-type user struct{ UID, Username, Password string }
-type s3Config struct {
+type User struct{ UID, Username, Password string }
+type S3 struct {
 	Endpoint, Region, AccessKey, SecretKey, BucketName, RootPathPrefix string
 	UseSSL, PerRepoStorage, ForcePathStyle                             bool
 }
-type config struct {
+type Config struct {
 	BasePath, StoragePath, AllowedHosts string
-	Users                               []user
+	Users                               []User
 	Listeners                           []string
 	Expiry                              int
-	S3                                  s3Config
+	S3                                  S3
 	Development                         bool
 }
 
@@ -79,8 +79,8 @@ func (s settings) children(prefix string) []string {
 	return out
 }
 
-func loadConfig(file, listen string) (config, error) {
-	var c config
+func Load(file, listen string) (Config, error) {
+	var c Config
 	s := settings{"lfs:presignedurlexpiryseconds": "3600", "lfs:s3:usessl": "true", "lfs:s3:perrepostorage": "true", "lfs:s3:s3forcepathstyle": "false"}
 	if err := s.load(file); err != nil {
 		return c, err
@@ -132,7 +132,7 @@ func loadConfig(file, listen string) (config, error) {
 	}
 	for _, i := range s.children("lfs:users") {
 		prefix := "lfs:users:" + i + ":"
-		u := user{s[prefix+"uid"], s[prefix+"username"], s[prefix+"password"]}
+		u := User{s[prefix+"uid"], s[prefix+"username"], s[prefix+"password"]}
 		if u.UID == "" || u.Username == "" || u.Password == "" {
 			return c, fmt.Errorf("configure Uid, Username and Password for Lfs.Users[%s]", i)
 		}

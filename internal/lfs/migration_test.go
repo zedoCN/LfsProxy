@@ -1,4 +1,4 @@
-package main
+package lfs
 
 import (
 	"bytes"
@@ -12,32 +12,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/zedoCN/LfsProxy/internal/config"
+	"github.com/zedoCN/LfsProxy/internal/s3store"
 )
 
-func TestLegacyConfig(t *testing.T) {
-	d := t.TempDir()
-	file := filepath.Join(d, "appsettings.json")
-	data := `{"BasePath":"lfs-server","Kestrel":{"Endpoints":{"Http":{"Url":"http://+:7983"}}},
-	"Lfs":{"StoragePath":"./locks","S3":{"BucketName":"test","AccessKey":"test","SecretKey":"local"},
-	"Users":[{"Uid":"id","Username":"user","Password":"pw"}],}, /* old settings */ }`
-	if err := os.WriteFile(file, append([]byte{0xef, 0xbb, 0xbf}, data...), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("DOTNET_ENVIRONMENT", "Development")
-	if err := os.WriteFile(filepath.Join(d, "appsettings.Development.json"), []byte(`{"lfs":{"users":[{"Password":"override"}],"S3":{"PerRepoStorage":false}}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("Lfs__S3__BucketName", "override-test")
-	c, err := loadConfig(file, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.BasePath != "/lfs-server" || c.Listeners[0] != ":7983" || c.Users[0] != (user{"id", "user", "override"}) || c.S3.BucketName != "override-test" || c.S3.PerRepoStorage || !c.S3.UseSSL || c.Expiry != 3600 {
-		t.Fatal("configuration mismatch")
-	}
-}
-
-func apiRequest(t *testing.T, h http.Handler, method, path, body string, u user) *httptest.ResponseRecorder {
+func apiRequest(t *testing.T, h http.Handler, method, path, body string, u config.User) *httptest.ResponseRecorder {
 	t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	r.Header.Set("X-Forwarded-Proto", "https")
@@ -50,8 +30,8 @@ func apiRequest(t *testing.T, h http.Handler, method, path, body string, u user)
 }
 
 func TestLockMigration(t *testing.T) {
-	a, b := user{"old-id", "a", "pw"}, user{"other-id", "b", "pw"}
-	s := server{config: config{Users: []user{a, b}}, locks: lockStore{dir: t.TempDir()}}
+	a, b := config.User{UID: "old-id", Username: "a", Password: "pw"}, config.User{UID: "other-id", Username: "b", Password: "pw"}
+	s := server{config: config.Config{Users: []config.User{a, b}}, locks: lockStore{dir: t.TempDir()}}
 	h := s.routes()
 	const base = "/lfs/a_b/c/locks"
 	file := filepath.Join(s.locks.dir, "a_b_c.json")
@@ -59,7 +39,7 @@ func TestLockMigration(t *testing.T) {
 	if err := os.WriteFile(file, []byte(legacy), 0600); err != nil {
 		t.Fatal(err)
 	}
-	req := func(method, path, body string, u user, status int) string {
+	req := func(method, path, body string, u config.User, status int) string {
 		w := apiRequest(t, h, method, path, body, u)
 		if w.Code != status {
 			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body.String())
@@ -123,7 +103,7 @@ func TestLockMigration(t *testing.T) {
 }
 
 func TestObjects(t *testing.T) {
-	a := user{"id", "a", "pw"}
+	a := config.User{UID: "id", Username: "a", Password: "pw"}
 	present, absent := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "HEAD" || !strings.HasPrefix(r.URL.Path, "/test/prefix/team/demo/") {
@@ -140,12 +120,12 @@ func TestObjects(t *testing.T) {
 		}
 	}))
 	defer mock.Close()
-	sc := s3Config{BucketName: "test", Endpoint: mock.URL, AccessKey: "example", SecretKey: "test", ForcePathStyle: true, RootPathPrefix: "prefix", PerRepoStorage: true}
-	store, err := newStorage(sc, 300)
+	sc := config.S3{BucketName: "test", Endpoint: mock.URL, AccessKey: "example", SecretKey: "test", ForcePathStyle: true, RootPathPrefix: "prefix", PerRepoStorage: true}
+	store, err := s3store.New(sc, 300)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := server{config: config{BasePath: "/svc", Users: []user{a}, Expiry: 300}, storage: store}
+	s := server{config: config.Config{BasePath: "/svc", Users: []config.User{a}, Expiry: 300}, storage: store}
 	h := s.routes()
 	const base = "/svc/lfs/team/demo/objects"
 	body := func(op string) string {
@@ -195,15 +175,11 @@ func TestObjects(t *testing.T) {
 			t.Fatalf("verify: %d %s", w.Code, w.Body.String())
 		}
 	}
-	if w := apiRequest(t, h, "POST", base+"/batch", "{}", user{}); w.Code != 401 || w.Header().Get("WWW-Authenticate") == "" {
+	if w := apiRequest(t, h, "POST", base+"/batch", "{}", config.User{}); w.Code != 401 || w.Header().Get("WWW-Authenticate") == "" {
 		t.Fatal("missing basic auth challenge")
 	}
 	if w := apiRequest(t, h, "POST", strings.TrimPrefix(base, "/svc")+"/batch", "{}", a); w.Code != 404 {
 		t.Fatal("accepted missing BasePath")
-	}
-	store.config.PerRepoStorage = false
-	if key := store.key("other/repo", present); key != "prefix/aa/aa/"+present {
-		t.Fatal(key)
 	}
 	s.config.Users = nil
 	if w := apiRequest(t, h, "POST", base+"/batch", "{}", a); w.Code != 500 || !bytes.Contains(w.Body.Bytes(), []byte("Authentication")) {

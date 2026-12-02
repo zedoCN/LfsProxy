@@ -2,6 +2,15 @@
 
 用 Go 编写的自托管 Git LFS 服务。Git LFS 客户端通过 HTTP Basic 认证取得 S3 预签名地址，文件内容直接在客户端和对象存储之间传输。文件锁按仓库写入本地 JSON，适合单实例运行。
 
+## 项目结构
+
+| 位置 | 职责 |
+| --- | --- |
+| `main.go` | 可执行入口、启动检查与关闭流程 |
+| `internal/config/` | 读取配置文件、环境变量和监听地址 |
+| `internal/lfs/` | HTTP 路由、认证、Batch API、文件锁及其 JSON 存储、Swagger |
+| `internal/s3store/` | S3 对象键、元数据查询和预签名 URL |
+
 ## 构建与运行
 
 需要 Go 1.24 或更新版本，以及一个已经创建的 S3 或兼容存储桶。

@@ -11,15 +11,19 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/zedoCN/LfsProxy/internal/config"
+	"github.com/zedoCN/LfsProxy/internal/lfs"
+	"github.com/zedoCN/LfsProxy/internal/s3store"
 )
 
-func run(ctx context.Context, c config) error {
-	store, err := newStorage(c.S3, c.Expiry)
+func run(ctx context.Context, c config.Config) error {
+	store, err := s3store.New(c.S3, c.Expiry)
 	if err != nil {
 		return err
 	}
 	check, cancel := context.WithTimeout(ctx, 30*time.Second)
-	err = store.check(check)
+	err = store.Check(check)
 	cancel()
 	if err != nil {
 		return fmt.Errorf("S3 bucket check: %w", err)
@@ -27,8 +31,7 @@ func run(ctx context.Context, c config) error {
 	if err = os.MkdirAll(c.StoragePath, 0700); err != nil {
 		return err
 	}
-	app := server{config: c, storage: store, locks: lockStore{dir: c.StoragePath}}
-	srv := http.Server{Handler: app.routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	srv := http.Server{Handler: lfs.NewHandler(c, store), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	var listeners []net.Listener
 	for _, address := range c.Listeners {
 		l, err := net.Listen("tcp", address)
@@ -57,7 +60,7 @@ func main() {
 	file := flag.String("config", "appsettings.json", "path to appsettings.json")
 	address := flag.String("listen", "", "override HTTP listen address (host:port)")
 	flag.Parse()
-	c, err := loadConfig(*file, *address)
+	c, err := config.Load(*file, *address)
 	if err != nil {
 		log.Fatal(err)
 	}

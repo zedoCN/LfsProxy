@@ -1,4 +1,4 @@
-package main
+package lfs
 
 import (
 	_ "embed"

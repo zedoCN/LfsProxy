@@ -1,4 +1,4 @@
-package main
+package lfs
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+
+	"github.com/zedoCN/LfsProxy/internal/config"
 )
 
 type object struct {
@@ -37,7 +39,7 @@ type objectResult struct {
 	Error   *objectError      `json:"error,omitempty"`
 }
 
-func (s *server) batch(w http.ResponseWriter, r *http.Request, repo string, _ user) {
+func (s *server) batch(w http.ResponseWriter, r *http.Request, repo string, _ config.User) {
 	var req struct {
 		Operation string
 		Objects   []object
@@ -77,8 +79,8 @@ func (s *server) processObject(ctx context.Context, repo string, obj object, upl
 		result.Error = &objectError{422, "Invalid object OID or size"}
 		return result
 	}
-	key := s.storage.key(repo, obj.OID)
-	actual, exists, err := s.storage.size(ctx, key)
+	key := s.storage.Key(repo, obj.OID)
+	actual, exists, err := s.storage.Size(ctx, key)
 	if err == nil {
 		switch {
 		case upload && exists:
@@ -91,7 +93,7 @@ func (s *server) processObject(ctx context.Context, repo string, obj object, upl
 			return result
 		}
 		var href string
-		href, err = s.storage.presign(ctx, key, upload)
+		href, err = s.storage.Presign(ctx, key, upload)
 		if err == nil {
 			if upload {
 				result.Actions["upload"] = action{href, s.config.Expiry}
@@ -108,7 +110,7 @@ func (s *server) processObject(ctx context.Context, repo string, obj object, upl
 	return result
 }
 
-func (s *server) verifyObject(w http.ResponseWriter, r *http.Request, repo string, _ user) {
+func (s *server) verifyObject(w http.ResponseWriter, r *http.Request, repo string, _ config.User) {
 	var obj object
 	if !readBody(w, r, &obj, false) {
 		return
@@ -117,7 +119,7 @@ func (s *server) verifyObject(w http.ResponseWriter, r *http.Request, repo strin
 		message(w, 422, "Invalid object OID or size")
 		return
 	}
-	actual, exists, err := s.storage.size(r.Context(), s.storage.key(repo, obj.OID))
+	actual, exists, err := s.storage.Size(r.Context(), s.storage.Key(repo, obj.OID))
 	switch {
 	case err != nil:
 		internalError(w, err)

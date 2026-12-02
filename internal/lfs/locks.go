@@ -1,4 +1,4 @@
-package main
+package lfs
 
 import (
 	"bytes"
@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zedoCN/LfsProxy/internal/config"
 )
 
 // Field names and filename match the original on-disk format.
@@ -116,7 +118,7 @@ func lockPage(locks []fileLock, cursor string, limit int) ([]fileLock, string, e
 	return locks[start:end], strconv.Itoa(end), nil
 }
 
-func (s *server) listLocks(w http.ResponseWriter, r *http.Request, repo string, _ user) {
+func (s *server) listLocks(w http.ResponseWriter, r *http.Request, repo string, _ config.User) {
 	q := r.URL.Query()
 	limit := 0
 	if q.Has("cursor") {
@@ -150,7 +152,7 @@ func (s *server) listLocks(w http.ResponseWriter, r *http.Request, repo string, 
 	}{result, next})
 }
 
-func (s *server) verifyLocks(w http.ResponseWriter, r *http.Request, repo string, u user) {
+func (s *server) verifyLocks(w http.ResponseWriter, r *http.Request, repo string, u config.User) {
 	var req struct {
 		Cursor string
 		Limit  int
@@ -191,7 +193,7 @@ func newLockID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-func (s *lockStore) create(repo, path string, u user) (fileLock, bool, error) {
+func (s *lockStore) create(repo, path string, u config.User) (fileLock, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	locks, err := s.read(repo)
@@ -207,7 +209,7 @@ func (s *lockStore) create(repo, path string, u user) (fileLock, bool, error) {
 	return lock, true, s.save(repo, append(locks, lock))
 }
 
-func (s *server) createLock(w http.ResponseWriter, r *http.Request, repo string, u user) {
+func (s *server) createLock(w http.ResponseWriter, r *http.Request, repo string, u config.User) {
 	var req struct{ Path string }
 	if !readBody(w, r, &req, false) {
 		return
@@ -227,7 +229,7 @@ func (s *server) createLock(w http.ResponseWriter, r *http.Request, repo string,
 	}
 }
 
-func (s *lockStore) remove(repo, id string, u user, force bool) (fileLock, int, error) {
+func (s *lockStore) remove(repo, id string, u config.User, force bool) (fileLock, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	locks, err := s.read(repo)
@@ -246,7 +248,7 @@ func (s *lockStore) remove(repo, id string, u user, force bool) (fileLock, int, 
 	return fileLock{}, 404, nil
 }
 
-func (s *server) unlock(w http.ResponseWriter, r *http.Request, repo string, u user) {
+func (s *server) unlock(w http.ResponseWriter, r *http.Request, repo string, u config.User) {
 	var req struct{ Force bool }
 	if !readBody(w, r, &req, true) {
 		return
